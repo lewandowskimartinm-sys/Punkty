@@ -1,0 +1,46 @@
+name: Punkty APK
+
+on:
+  push:
+    paths: ['**.zip']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rozpakuj najnowszy zip
+        run: |
+          ZIP=$(find . -name 'punkty-android_v*.zip' | sed -E 's/.*_v([0-9]+)[^/]*$/\1 &/' | sort -n | tail -1 | cut -d' ' -f2-)
+          test -n "$ZIP" || { echo "Brak pliku punkty-android_vN.zip"; exit 1; }
+          echo "Buduję: $ZIP"
+          mkdir "$RUNNER_TEMP/app"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/app"
+          echo "ZIP_NAME=$(basename "$ZIP" .zip)" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Zbuduj APK
+        run: cd "$RUNNER_TEMP/app" && gradle assembleRelease --no-daemon
+
+      - name: Utwórz release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$RUNNER_TEMP/app/app/build/outputs/apk/release/app-release.apk" "Punkty-$ZIP_NAME.apk"
+          NOTES="$RUNNER_TEMP/app/ZMIANY.md"
+          test -f "$NOTES" || echo "Wersja z pliku $ZIP_NAME" > "$NOTES"
+          gh release create "punkty-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT" "Punkty-$ZIP_NAME.apk" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Punkty ($ZIP_NAME)" --notes-file "$NOTES" --latest
